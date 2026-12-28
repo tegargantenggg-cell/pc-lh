@@ -21,7 +21,7 @@ jobs:
           {
             "name": "lh-multi",
             "productName": "LH Multi",
-            "version": "1.2.0",
+            "version": "1.2.1",
             "description": "Lantern Hearth multi akun + Auto Quest (VPS Optimized)",
             "author": "Cain",
             "main": "main.js",
@@ -122,44 +122,64 @@ jobs:
           function skripAutoQuest() {
             return `(() => {
               const autoBtn = document.querySelector('button[data-tut="auto"]');
-              let autoStatus = 'not-found';
-              if (autoBtn) {
-                const isOn = autoBtn.classList.contains('on') || autoBtn.classList.contains('lit');
-                if (!isOn) {
-                  autoBtn.click();
-                  autoStatus = 'turned-on';
-                } else {
-                  autoStatus = 'on';
+              const isAutoOn = !!(autoBtn && (autoBtn.classList.contains('on') || autoBtn.classList.contains('lit')));
+
+              // 1. Deteksi dialog NPC (seperti menu 1-6 pada screenshot)
+              const dialogRoot = document.querySelector('[class*="dialog"], .lh-window, .k2-panel');
+              const opsiList = Array.from(document.querySelectorAll('button, [role="button"], .choice, [class*="choice"], [class*="option"]'))
+                .filter((el) => {
+                  if (!el || el.offsetParent === null) return false;
+                  if (el.closest('.quest-tracker, .ab-dock, .hud .top, [data-tut="auto"]')) return false;
+                  const r = el.getBoundingClientRect();
+                  return r.width > 40 && r.height > 18;
+                });
+
+              const dialogTerbuka = !!(dialogRoot && dialogRoot.offsetParent !== null) ||
+                opsiList.some((el) => /goodbye|leave|card duel/i.test(el.innerText || ''));
+
+              if (dialogTerbuka) {
+                const prioritasDialog = opsiList.find((el) => {
+                  const t = (el.innerText || '').toLowerCase();
+                  const hasMarker = !!el.querySelector('img[src*="quest"], [class*="quest"], [class*="new"]');
+                  return hasMarker || /new quest|turn in|complete|accept|claim|quest/.test(t);
+                });
+
+                if (prioritasDialog) {
+                  prioritasDialog.click();
+                  return 'dialog-quest:' + (prioritasDialog.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 24);
                 }
+
+                const opsiSatu = opsiList.find((el) => /^\\s*1\\b/.test((el.innerText || '').trim()));
+                if (opsiSatu && !/goodbye|leave/i.test(opsiSatu.innerText || '')) {
+                  opsiSatu.click();
+                  return 'dialog-1';
+                }
+
+                // Saat dialog terbuka, tahan AUTO agar tidak membatalkan interaksi NPC
+                return 'dialog-wait';
               }
 
-              const dialogBtns = Array.from(document.querySelectorAll(
-                '.dialog button, .lh-window button, .panel button, .k2-panel button'
-              ));
-              const aksiDialog = dialogBtns.find((btn) => {
-                if (btn.disabled || btn.offsetParent === null) return false;
-                const txt = (btn.innerText || '').trim().toLowerCase();
-                return /^(accept|complete|turn in|claim|finish|continue|next|ok|terima|selesai|klaim|lanjut)$/.test(txt);
-              });
-              if (aksiDialog) {
-                aksiDialog.click();
-                return 'dialog:' + (aksiDialog.innerText || '').trim();
+              // 2. Pastikan AUTO Play tetap aktif di luar dialog
+              if (autoBtn && !isAutoOn) {
+                autoBtn.click();
               }
 
+              // 3. Buka quest tracker jika terlipat
               const foldBtn = document.querySelector('.quest-tracker .tq-fold[aria-expanded="false"]');
               if (foldBtn) {
                 foldBtn.click();
                 return 'unfold';
               }
 
+              // 4. Prioritas ketat: Main Quest dulu (ready -> offer -> tracked), lalu Side Quest
               const target =
                 document.querySelector('.quest-tracker .tq-main .tracked.ready') ||
-                document.querySelector('.quest-tracker .tq-side .tracked.ready') ||
-                document.querySelector('.quest-tracker .tracked.ready') ||
                 document.querySelector('.quest-tracker .tq-offer.tq-main') ||
-                document.querySelector('.quest-tracker .tq-offer.tq-side') ||
                 document.querySelector('.quest-tracker .tq-main .tracked') ||
+                document.querySelector('.quest-tracker .tq-side .tracked.ready') ||
+                document.querySelector('.quest-tracker .tq-offer.tq-side') ||
                 document.querySelector('.quest-tracker .tq-side .tracked') ||
+                document.querySelector('.quest-tracker .tracked.ready') ||
                 document.querySelector('.quest-tracker .tracked');
 
               if (target) {
@@ -167,7 +187,7 @@ jobs:
                 return 'quest:' + (target.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 28);
               }
 
-              return 'auto:' + autoStatus;
+              return isAutoOn ? 'auto:on' : 'auto:turned-on';
             })()`;
           }
 
