@@ -16,14 +16,26 @@ jobs:
 
       - uses: android-actions/setup-android@v3
         with:
-          cmdline-tools-version: '11.0'
-          cache: false
+          accept-android-sdk-licenses: true
 
       - name: Terima lisensi Android SDK
         shell: bash
         run: |
-          mkdir -p "$ANDROID_HOME/licenses"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_ROOT/licenses"
+          SDKMANAGER=""
+          for p in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT/cmdline-tools/20.0/bin/sdkmanager" \
+            "$SDK_ROOT/tools/bin/sdkmanager"; do
+            if [ -x "$p" ]; then
+              SDKMANAGER="$p"
+              break
+            fi
+          done
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          fi
 
       - name: Buat proyek Android LH Multi v1.2.1
         shell: bash
