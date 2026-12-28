@@ -1,0 +1,331 @@
+name: Build LH Multi Android (v1.2.1 Redfinger)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Buat proyek Android LH Multi v1.2.1
+        shell: bash
+        run: |
+          mkdir -p lh-android/app/src/main/res/layout lh-android/app/src/main/res/values lh-android/app/src/main/java/shop/cains/lhmulti
+          cd lh-android
+
+          cat > settings.gradle <<'EOF'
+          rootProject.name = "LHMultiAndroid"
+          include(":app")
+          EOF
+
+          cat > build.gradle <<'EOF'
+          buildscript {
+            repositories {
+              google()
+              mavenCentral()
+            }
+            dependencies {
+              classpath "com.android.tools.build:gradle:8.5.2"
+            }
+          }
+          allprojects {
+            repositories {
+              google()
+              mavenCentral()
+            }
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+            id "com.android.application"
+          }
+          android {
+            namespace "shop.cains.lhmulti"
+            compileSdk 34
+            defaultConfig {
+              applicationId "shop.cains.lhmulti"
+              minSdk 24
+              targetSdk 34
+              versionCode 121
+              versionName "1.2.1"
+            }
+            buildTypes {
+              release {
+                minifyEnabled false
+              }
+            }
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
+          }
+          dependencies {
+            implementation "androidx.appcompat:appcompat:1.7.0"
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application
+              android:label="LH Multi v1.2.1"
+              android:usesCleartextTraffic="true"
+              android:theme="@style/Theme.AppCompat.NoActionBar">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true"
+                android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+            <string name="app_name">LH Multi v1.2.1</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:orientation="vertical"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#111111">
+
+            <HorizontalScrollView
+              android:layout_width="match_parent"
+              android:layout_height="46dp"
+              android:background="#1b1b1f"
+              android:fillViewport="true">
+
+              <LinearLayout
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent">
+
+                <TextView
+                  android:id="@+id/tvVer"
+                  android:text="v1.2.1"
+                  android:textColor="#93c5fd"
+                  android:textSize="11sp"
+                  android:padding="4dp"
+                  android:layout_marginEnd="6dp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content" />
+
+                <Button
+                  android:id="@+id/btnAutoOn"
+                  android:text="AUTO ON"
+                  android:textSize="11sp"
+                  android:layout_marginEnd="6dp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="36dp" />
+
+                <Button
+                  android:id="@+id/btnAutoOff"
+                  android:text="AUTO OFF"
+                  android:textSize="11sp"
+                  android:layout_marginEnd="6dp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="36dp" />
+
+                <Button
+                  android:id="@+id/btnQuest"
+                  android:text="Auto Quest: OFF"
+                  android:textSize="11sp"
+                  android:layout_marginEnd="6dp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="36dp" />
+
+                <Button
+                  android:id="@+id/btnReload"
+                  android:text="Muat ulang"
+                  android:textSize="11sp"
+                  android:layout_marginEnd="8dp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="36dp" />
+
+                <TextView
+                  android:id="@+id/tvInfo"
+                  android:text="Siap"
+                  android:textColor="#e5e7eb"
+                  android:textSize="11sp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content" />
+              </LinearLayout>
+            </HorizontalScrollView>
+
+            <WebView
+              android:id="@+id/webGame"
+              android:layout_width="match_parent"
+              android:layout_height="0dp"
+              android:layout_weight="1" />
+          </LinearLayout>
+          EOF
+
+          cat > app/src/main/java/shop/cains/lhmulti/MainActivity.java <<'EOF'
+          package shop.cains.lhmulti;
+
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.WindowManager;
+          import android.webkit.CookieManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Button;
+          import android.widget.TextView;
+          import androidx.appcompat.app.AppCompatActivity;
+
+          public class MainActivity extends AppCompatActivity {
+              private static final String URL_GAME = "https://lanternhearth.mendoka.com/play/";
+              private WebView webView;
+              private Button btnQuest;
+              private TextView tvInfo;
+              private boolean questAktif = false;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+
+              private final Runnable loopAutoQuest = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!questAktif || webView == null) return;
+                      webView.evaluateJavascript(skripAutoQuest(), value -> {
+                          String bersih = value == null ? "" : value.replace("\"", "");
+                          tvInfo.setText("Quest: " + bersih);
+                      });
+                      handler.postDelayed(this, 4000);
+                  }
+              };
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  setContentView(R.layout.activity_main);
+
+                  TextView tvVer = findViewById(R.id.tvVer);
+                  tvVer.setText("v1.2.1");
+                  tvInfo = findViewById(R.id.tvInfo);
+                  btnQuest = findViewById(R.id.btnQuest);
+                  Button btnAutoOn = findViewById(R.id.btnAutoOn);
+                  Button btnAutoOff = findViewById(R.id.btnAutoOff);
+                  Button btnReload = findViewById(R.id.btnReload);
+
+                  webView = findViewById(R.id.webGame);
+                  WebSettings s = webView.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setLoadWithOverviewMode(true);
+                  s.setUseWideViewPort(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+
+                  CookieManager.getInstance().setAcceptCookie(true);
+                  CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient());
+                  webView.loadUrl(URL_GAME);
+
+                  btnAutoOn.setOnClickListener(v -> webView.evaluateJavascript(skripAuto(true), r -> tvInfo.setText("AUTO ON")));
+                  btnAutoOff.setOnClickListener(v -> webView.evaluateJavascript(skripAuto(false), r -> tvInfo.setText("AUTO OFF")));
+                  btnReload.setOnClickListener(v -> webView.reload());
+
+                  btnQuest.setOnClickListener(v -> {
+                      questAktif = !questAktif;
+                      btnQuest.setText(questAktif ? "Auto Quest: ON" : "Auto Quest: OFF");
+                      handler.removeCallbacks(loopAutoQuest);
+                      if (questAktif) {
+                          handler.post(loopAutoQuest);
+                      } else {
+                          tvInfo.setText("Auto Quest OFF");
+                      }
+                  });
+              }
+
+              private String skripAuto(boolean nyala) {
+                  return "(() => {"
+                      + "const b = document.querySelector('button[data-tut=\"auto\"]');"
+                      + "if (!b) return 'no-auto';"
+                      + "const on = b.classList.contains('on') || b.classList.contains('lit');"
+                      + "if (on !== " + nyala + ") b.click();"
+                      + "return 'ok';"
+                      + "})()";
+              }
+
+              private String skripAutoQuest() {
+                  return "(() => {"
+                      + "const autoBtn = document.querySelector('button[data-tut=\"auto\"]');"
+                      + "const isAutoOn = !!(autoBtn && (autoBtn.classList.contains('on') || autoBtn.classList.contains('lit')));"
+                      + "const dialogRoot = document.querySelector('[class*=\"dialog\"], .lh-window, .k2-panel');"
+                      + "const opsiList = Array.from(document.querySelectorAll('button, [role=\"button\"], .choice, [class*=\"choice\"], [class*=\"option\"]'))"
+                      + ".filter(el => el && el.offsetParent !== null && !el.closest('.quest-tracker, .ab-dock, .hud .top, [data-tut=\"auto\"]'));"
+                      + "const dialogTerbuka = !!(dialogRoot && dialogRoot.offsetParent !== null) || opsiList.some(el => /goodbye|leave|card duel/i.test(el.innerText || ''));"
+                      + "if (dialogTerbuka) {"
+                      + "  const p = opsiList.find(el => /new quest|turn in|complete|accept|claim|quest/i.test((el.innerText || '').toLowerCase()));"
+                      + "  if (p) { p.click(); return 'dialog-quest'; }"
+                      + "  const s1 = opsiList.find(el => /^\\s*1\\b/.test((el.innerText || '').trim()));"
+                      + "  if (s1 && !/goodbye|leave/i.test(s1.innerText || '')) { s1.click(); return 'dialog-1'; }"
+                      + "  return 'dialog-wait';"
+                      + "}"
+                      + "if (autoBtn && !isAutoOn) autoBtn.click();"
+                      + "const foldBtn = document.querySelector('.quest-tracker .tq-fold[aria-expanded=\"false\"]');"
+                      + "if (foldBtn) { foldBtn.click(); return 'unfold'; }"
+                      + "const target = document.querySelector('.quest-tracker .tq-main .tracked.ready')"
+                      + "  || document.querySelector('.quest-tracker .tq-offer.tq-main')"
+                      + "  || document.querySelector('.quest-tracker .tq-main .tracked')"
+                      + "  || document.querySelector('.quest-tracker .tq-side .tracked.ready')"
+                      + "  || document.querySelector('.quest-tracker .tq-offer.tq-side')"
+                      + "  || document.querySelector('.quest-tracker .tq-side .tracked')"
+                      + "  || document.querySelector('.quest-tracker .tracked.ready')"
+                      + "  || document.querySelector('.quest-tracker .tracked');"
+                      + "if (target) { target.click(); return 'quest'; }"
+                      + "return isAutoOn ? 'auto-on' : 'auto-start';"
+                      + "})()";
+              }
+
+              @Override
+              protected void onDestroy() {
+                  handler.removeCallbacks(loopAutoQuest);
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        shell: bash
+        working-directory: lh-android
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LH-Multi-Android-v1.2.1
+          path: lh-android/app/build/outputs/apk/debug/app-debug.apk
+          
