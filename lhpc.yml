@@ -1,0 +1,433 @@
+name: Build LH Multi PC (VPS Optimized)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Tulis file aplikasi
+        shell: bash
+        run: |
+          mkdir app
+          cd app
+
+          cat > package.json <<'EOF'
+          {
+            "name": "lh-multi",
+            "productName": "LH Multi",
+            "version": "1.2.0",
+            "description": "Lantern Hearth multi akun + Auto Quest (VPS Optimized)",
+            "author": "Cain",
+            "main": "main.js",
+            "devDependencies": {
+              "electron": "^39.0.0",
+              "electron-builder": "^26.0.0"
+            },
+            "build": {
+              "appId": "shop.cains.lhmulti",
+              "files": ["main.js", "bar.html"],
+              "win": { "target": "portable" },
+              "portable": { "artifactName": "LH-Multi-VPS.exe" }
+            }
+          }
+          EOF
+
+          cat > main.js <<'EOF'
+          const { app, BaseWindow, WebContentsView, ipcMain, session } = require('electron');
+          const fs = require('fs');
+          const path = require('path');
+
+          const URL_GAME = 'https://lanternhearth.mendoka.com/play/';
+          const TINGGI_BAR = 44;
+          const MAKS = 8;
+
+          app.commandLine.appendSwitch('disable-renderer-backgrounding');
+          app.commandLine.appendSwitch('disable-background-timer-throttling');
+          app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+          app.commandLine.appendSwitch('disable-gpu-vsync');
+          app.commandLine.appendSwitch('disable-smooth-scrolling');
+          app.commandLine.appendSwitch('ignore-gpu-blocklist');
+          app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+          app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512');
+
+          let win, bar, fileCfg;
+          const views = [];
+          let cfg = { jumlah: 5, fps: 10, zoom: 0.5, fokus: 0, mute: true, dpr: 0.5 };
+          let timerAutoQuest = null;
+          let autoQuestAktif = false;
+
+          function simpan() {
+            try { fs.writeFileSync(fileCfg, JSON.stringify(cfg)); } catch (e) {}
+          }
+
+          function skripOptimasi(fps, dpr) {
+            return `(() => {
+              window.__lhFps = ${Number(fps)};
+              window.__lhDpr = ${Number(dpr)};
+
+              if (!window.__lhDprLocked) {
+                window.__lhDprLocked = true;
+                try {
+                  Object.defineProperty(window, 'devicePixelRatio', {
+                    get: () => window.__lhDpr || 0.5,
+                    configurable: true
+                  });
+                } catch (e) {}
+              }
+
+              if (window.__lhPasang) return;
+              window.__lhPasang = true;
+
+              const asli = window.requestAnimationFrame.bind(window);
+              const batal = window.cancelAnimationFrame.bind(window);
+              const peta = new Map();
+              let nomor = 0, slot = 0, jadwal = 0;
+
+              window.requestAnimationFrame = (cb) => {
+                if (!window.__lhFps) return asli(cb);
+                const id = 1000000000 + (++nomor);
+                const jeda = 1000 / window.__lhFps;
+                const kini = performance.now();
+                if (jadwal <= kini) { slot = Math.max(slot + jeda, kini); jadwal = slot; }
+                peta.set(id, setTimeout(() => {
+                  peta.set(id, asli((t) => { peta.delete(id); cb(t); }));
+                }, Math.max(0, jadwal - kini)));
+                return id;
+              };
+
+              window.cancelAnimationFrame = (id) => {
+                if (!peta.has(id)) return batal(id);
+                const h = peta.get(id);
+                clearTimeout(h); batal(h); peta.delete(id);
+              };
+            })()`;
+          }
+
+          function skripAuto(nyala) {
+            return `(() => {
+              const b = document.querySelector('button[data-tut="auto"]');
+              if (!b) return false;
+              const on = b.classList.contains('on') || b.classList.contains('lit');
+              if (on !== ${nyala}) b.click();
+              return true;
+            })()`;
+          }
+
+          function skripAutoQuest() {
+            return `(() => {
+              const autoBtn = document.querySelector('button[data-tut="auto"]');
+              let autoStatus = 'not-found';
+              if (autoBtn) {
+                const isOn = autoBtn.classList.contains('on') || autoBtn.classList.contains('lit');
+                if (!isOn) {
+                  autoBtn.click();
+                  autoStatus = 'turned-on';
+                } else {
+                  autoStatus = 'on';
+                }
+              }
+
+              const dialogBtns = Array.from(document.querySelectorAll(
+                '.dialog button, .lh-window button, .panel button, .k2-panel button'
+              ));
+              const aksiDialog = dialogBtns.find((btn) => {
+                if (btn.disabled || btn.offsetParent === null) return false;
+                const txt = (btn.innerText || '').trim().toLowerCase();
+                return /^(accept|complete|turn in|claim|finish|continue|next|ok|terima|selesai|klaim|lanjut)$/.test(txt);
+              });
+              if (aksiDialog) {
+                aksiDialog.click();
+                return 'dialog:' + (aksiDialog.innerText || '').trim();
+              }
+
+              const foldBtn = document.querySelector('.quest-tracker .tq-fold[aria-expanded="false"]');
+              if (foldBtn) {
+                foldBtn.click();
+                return 'unfold';
+              }
+
+              const target =
+                document.querySelector('.quest-tracker .tq-main .tracked.ready') ||
+                document.querySelector('.quest-tracker .tq-side .tracked.ready') ||
+                document.querySelector('.quest-tracker .tracked.ready') ||
+                document.querySelector('.quest-tracker .tq-offer.tq-main') ||
+                document.querySelector('.quest-tracker .tq-offer.tq-side') ||
+                document.querySelector('.quest-tracker .tq-main .tracked') ||
+                document.querySelector('.quest-tracker .tq-side .tracked') ||
+                document.querySelector('.quest-tracker .tracked');
+
+              if (target) {
+                target.click();
+                return 'quest:' + (target.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 28);
+              }
+
+              return 'auto:' + autoStatus;
+            })()`;
+          }
+
+          function jalankan(v, kode) {
+            return v.webContents.executeJavaScript(kode, true).catch(() => false);
+          }
+
+          function terapkanFpsPerAkun() {
+            views.forEach((v, i) => {
+              const sedangFokus = cfg.fokus === i + 1;
+              const targetFps = cfg.fokus ? (sedangFokus ? cfg.fps : 3) : cfg.fps;
+              jalankan(v, skripOptimasi(targetFps, cfg.dpr));
+            });
+          }
+
+          function mulaiLoopAutoQuest() {
+            if (timerAutoQuest) clearInterval(timerAutoQuest);
+            timerAutoQuest = setInterval(async () => {
+              if (!autoQuestAktif) return;
+              const daftar = views;
+              const hasil = await Promise.all(daftar.map((v) => jalankan(v, skripAutoQuest())));
+              const aktif = hasil.filter((h) => h && h !== false).length;
+              if (bar && !bar.webContents.isDestroyed()) {
+                bar.webContents.send('quest-status', `Auto Quest ON (${aktif}/${daftar.length})`);
+              }
+            }, 4000);
+          }
+
+          function buatView(i) {
+            const ses = session.fromPartition('persist:akun' + (i + 1));
+            ses.setUserAgent(ses.getUserAgent().replace(/ (lh-multi|LH Multi|LHMulti|Electron)\/\S+/g, ''));
+            const v = new WebContentsView({
+              webPreferences: {
+                session: ses,
+                backgroundThrottling: false,
+                spellcheck: false
+              }
+            });
+            const wc = v.webContents;
+            wc.on('dom-ready', () => {
+              wc.setZoomFactor(cfg.zoom);
+              wc.setAudioMuted(cfg.mute);
+              wc.insertCSS(`
+                *, *::before, *::after {
+                  transition-duration: 0.001s !important;
+                  animation-duration: 0.001s !important;
+                }
+                canvas { image-rendering: pixelated; }
+              `).catch(() => {});
+              const sedangFokus = cfg.fokus === i + 1;
+              const targetFps = cfg.fokus ? (sedangFokus ? cfg.fps : 3) : cfg.fps;
+              jalankan(v, skripOptimasi(targetFps, cfg.dpr));
+            });
+            wc.setWindowOpenHandler(() => ({
+              action: 'allow',
+              overrideBrowserWindowOptions: { width: 520, height: 700, autoHideMenuBar: true }
+            }));
+            wc.on('render-process-gone', () => setTimeout(() => {
+              if (!wc.isDestroyed()) wc.reload();
+            }, 3000));
+            wc.loadURL(URL_GAME);
+            return v;
+          }
+
+          function aturJumlah() {
+            while (views.length < cfg.jumlah) {
+              const v = buatView(views.length);
+              views.push(v);
+              win.contentView.addChildView(v);
+            }
+            while (views.length > cfg.jumlah) {
+              const v = views.pop();
+              win.contentView.removeChildView(v);
+              v.webContents.close();
+            }
+            if (cfg.fokus > cfg.jumlah) cfg.fokus = 0;
+            tataLetak();
+          }
+
+          function tataLetak() {
+            const [w, h] = win.getContentSize();
+            bar.setBounds({ x: 0, y: 0, width: w, height: TINGGI_BAR });
+            const tinggi = Math.max(0, h - TINGGI_BAR);
+            const n = views.length;
+            const kolom = n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : 4;
+            const baris = n <= 2 ? 1 : 2;
+            const lw = Math.floor(w / kolom);
+            const lh = Math.floor(tinggi / baris);
+            views.forEach((v, i) => {
+              if (cfg.fokus) {
+                v.setVisible(cfg.fokus === i + 1);
+                v.setBounds({ x: 0, y: TINGGI_BAR, width: w, height: tinggi });
+              } else {
+                v.setVisible(true);
+                v.setBounds({
+                  x: (i % kolom) * lw,
+                  y: TINGGI_BAR + Math.floor(i / kolom) * lh,
+                  width: lw - 2,
+                  height: lh - 2
+                });
+              }
+            });
+            terapkanFpsPerAkun();
+          }
+
+          ipcMain.handle('cfg', () => cfg);
+
+          ipcMain.on('atur', (e, kunci, nilai) => {
+            if (kunci === 'jumlah') cfg.jumlah = Math.min(MAKS, Math.max(1, Number(nilai)));
+            if (kunci === 'fps') cfg.fps = Number(nilai);
+            if (kunci === 'zoom') cfg.zoom = Number(nilai);
+            if (kunci === 'fokus') cfg.fokus = Number(nilai);
+            if (kunci === 'mute') cfg.mute = Boolean(nilai);
+            if (kunci === 'dpr') cfg.dpr = Number(nilai);
+            aturJumlah();
+            views.forEach((v) => {
+              v.webContents.setZoomFactor(cfg.zoom);
+              v.webContents.setAudioMuted(cfg.mute);
+            });
+            terapkanFpsPerAkun();
+            simpan();
+          });
+
+          ipcMain.handle('auto', async (e, nyala) => {
+            const hasil = await Promise.all(views.map((v) => jalankan(v, skripAuto(Boolean(nyala)))));
+            return hasil.filter(Boolean).length + '/' + views.length;
+          });
+
+          ipcMain.handle('auto-quest', async (e, nyala) => {
+            autoQuestAktif = Boolean(nyala);
+            if (autoQuestAktif) {
+              mulaiLoopAutoQuest();
+              const hasil = await Promise.all(views.map((v) => jalankan(v, skripAutoQuest())));
+              return 'ON (' + hasil.filter(Boolean).length + '/' + views.length + ')';
+            } else {
+              if (timerAutoQuest) {
+                clearInterval(timerAutoQuest);
+                timerAutoQuest = null;
+              }
+              return 'OFF';
+            }
+          });
+
+          ipcMain.on('reload', () => {
+            const daftar = cfg.fokus ? [views[cfg.fokus - 1]] : views;
+            daftar.forEach((v) => v.webContents.reload());
+          });
+
+          if (!app.requestSingleInstanceLock()) {
+            app.quit();
+          } else {
+            app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });
+            app.whenReady().then(() => {
+              fileCfg = path.join(app.getPath('userData'), 'config.json');
+              try { cfg = Object.assign(cfg, JSON.parse(fs.readFileSync(fileCfg, 'utf8'))); } catch (e) {}
+              win = new BaseWindow({ width: 1280, height: 760, title: 'LH Multi (VPS)', backgroundColor: '#111111' });
+              bar = new WebContentsView({ webPreferences: { nodeIntegration: true, contextIsolation: false } });
+              win.contentView.addChildView(bar);
+              bar.webContents.loadFile(path.join(__dirname, 'bar.html'));
+              aturJumlah();
+              win.on('resize', tataLetak);
+              win.maximize();
+              setTimeout(tataLetak, 500);
+              win.on('closed', () => app.quit());
+            });
+          }
+          EOF
+
+          cat > bar.html <<'EOF'
+          <!doctype html>
+          <html>
+          <head>
+          <meta charset="utf-8">
+          <style>
+            body { margin:0; height:44px; display:flex; align-items:center; gap:8px; padding:0 8px;
+                   background:#1b1b1f; color:#eee; font:12px Segoe UI, sans-serif; white-space:nowrap; overflow-x:auto; }
+            select, button { background:#2c2c33; color:#eee; border:1px solid #555; border-radius:5px; padding:4px 7px; cursor:pointer; }
+            button.aktif { background:#2563eb; border-color:#60a5fa; color:#fff; font-weight:bold; }
+          </style>
+          </head>
+          <body>
+            <label>Akun <select id="jumlah"></select></label>
+            <label>Lihat <select id="fokus"></select></label>
+            <label>FPS <select id="fps">
+              <option value="5">5</option><option value="10">10</option>
+              <option value="15">15</option><option value="20">20</option>
+              <option value="30">30</option><option value="0">Normal</option>
+            </select></label>
+            <label>Resolusi <select id="dpr">
+              <option value="0.5">0.5x (Ringan)</option>
+              <option value="0.75">0.75x</option>
+              <option value="1">1x (Normal)</option>
+            </select></label>
+            <label>Zoom <select id="zoom">
+              <option value="0.5">50%</option><option value="0.6">60%</option>
+              <option value="0.75">75%</option><option value="1">100%</option>
+            </select></label>
+            <label><input type="checkbox" id="mute"> Bisu</label>
+            <button id="nyala">AUTO ON</button>
+            <button id="mati">AUTO OFF</button>
+            <button id="quest">Auto Quest: OFF</button>
+            <button id="reload">Muat ulang</button>
+            <span id="info"></span>
+          <script>
+            const { ipcRenderer } = require('electron');
+            const $ = (id) => document.getElementById(id);
+            let questOn = false;
+
+            function isiFokus(n, pilih) {
+              $('fokus').innerHTML = '<option value="0">Semua</option>';
+              for (let i = 1; i <= n; i++) $('fokus').add(new Option('Akun ' + i, i));
+              $('fokus').value = pilih <= n ? pilih : 0;
+            }
+            for (let i = 1; i <= 8; i++) $('jumlah').add(new Option(i, i));
+            ipcRenderer.invoke('cfg').then((c) => {
+              $('jumlah').value = c.jumlah;
+              isiFokus(c.jumlah, c.fokus);
+              $('fps').value = c.fps;
+              $('dpr').value = c.dpr || 0.5;
+              $('zoom').value = c.zoom;
+              $('mute').checked = c.mute;
+            });
+            ['jumlah', 'fokus', 'fps', 'dpr', 'zoom'].forEach((id) => {
+              $(id).onchange = () => {
+                ipcRenderer.send('atur', id, $(id).value);
+                if (id === 'jumlah') isiFokus(Number($(id).value), Number($('fokus').value));
+              };
+            });
+            $('mute').onchange = () => ipcRenderer.send('atur', 'mute', $('mute').checked);
+            async function auto(nyala) {
+              const hasil = await ipcRenderer.invoke('auto', nyala);
+              $('info').textContent = 'AUTO: ' + hasil;
+            }
+            $('nyala').onclick = () => auto(true);
+            $('mati').onclick = () => auto(false);
+            $('quest').onclick = async () => {
+              questOn = !questOn;
+              $('quest').textContent = questOn ? 'Auto Quest: ON' : 'Auto Quest: OFF';
+              $('quest').classList.toggle('aktif', questOn);
+              const hasil = await ipcRenderer.invoke('auto-quest', questOn);
+              $('info').textContent = 'Auto Quest ' + hasil;
+            };
+            ipcRenderer.on('quest-status', (e, teks) => {
+              $('info').textContent = teks;
+            });
+            $('reload').onclick = () => ipcRenderer.send('reload');
+          </script>
+          </body>
+          </html>
+          EOF
+
+      - name: Build
+        shell: bash
+        working-directory: app
+        run: |
+          npm install
+          npx electron-builder --win portable --x64 --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LH-Multi-VPS
+          path: app/dist/LH-Multi-VPS.exe
+          
